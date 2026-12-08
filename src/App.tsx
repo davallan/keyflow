@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFoley, type ThemeName } from '@foleyjs/react';
 import { Keyboard } from './components/Keyboard';
 import { Mascot, type MascotPose } from './components/Mascot';
+import { WordRain } from './components/WordRain';
 import { LESSONS, type Lesson } from './data/lessons';
 import { PASSAGES } from './data/passages';
 import {
@@ -27,6 +28,11 @@ interface LessonProgress {
 type ProgressMap = Record<string, LessonProgress>;
 type VisualTheme = 'midnight' | 'paper' | 'forest' | 'sunset';
 type PracticeMode = 'lessons' | 'longform';
+type AppRoute = '/' | '/word-rain';
+
+function getRouteFromLocation(): AppRoute {
+  return window.location.pathname === '/word-rain' ? '/word-rain' : '/';
+}
 
 const DEFAULT_CUSTOM_TEXT =
   'Paste or write any paragraph here to practice typing your own notes, articles, or prose at your own pace.';
@@ -86,6 +92,7 @@ function loadProgress(): ProgressMap {
 }
 
 export default function App() {
+  const [route, setRoute] = useState<AppRoute>(getRouteFromLocation);
   const [mode, setMode] = useState<PracticeMode>('lessons');
   const [lessonIndex, setLessonIndex] = useState(0);
   const [passageIndex, setPassageIndex] = useState(0);
@@ -142,6 +149,35 @@ export default function App() {
       // ignore storage errors
     }
   }, [visualTheme]);
+
+  const navigate = useCallback((nextRoute: AppRoute) => {
+    if (window.location.pathname !== nextRoute) {
+      window.history.pushState(null, '', nextRoute);
+    }
+    setRoute(nextRoute);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setRoute(getRouteFromLocation());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const handleWordRainXp = useCallback((xpEarned: number) => {
+    if (xpEarned <= 0) return;
+    setGamification((prev) => {
+      const next: GamificationState = {
+        ...prev,
+        xp: prev.xp + xpEarned,
+      };
+      try {
+        localStorage.setItem(GAMIFICATION_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const feedbackTimerRef = useRef<number | null>(null);
 
@@ -293,6 +329,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (route !== '/') return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (focusMode) {
@@ -433,6 +470,10 @@ export default function App() {
             });
             return updated;
           });
+
+          if (mode === 'lessons') {
+            navigate('/word-rain');
+          }
         }
       } else {
         flashKey(e.code, false);
@@ -458,10 +499,12 @@ export default function App() {
     isLessonComplete,
     lessonIndex,
     mode,
+    navigate,
     passageIndex,
     play,
     prompt,
     promptIndex,
+    route,
     selectLesson,
     selectPassage,
     startTime,
@@ -519,6 +562,18 @@ export default function App() {
     }
     return groups;
   }, []);
+
+  if (route === '/word-rain') {
+    return (
+      <WordRain
+        initialLessonIndex={lessonIndex}
+        soundEnabled={soundEnabled}
+        onExit={() => navigate('/')}
+        playSound={(name, opts) => play(name, opts)}
+        onRunComplete={handleWordRainXp}
+      />
+    );
+  }
 
   return (
     <div className={`workspace ${focusMode ? 'is-focus-mode' : ''} ${!sidebarOpen ? 'sidebar-collapsed' : ''}`}>
