@@ -302,9 +302,36 @@ function pickNonRepeating(
   return candidates[idx] ?? items[0] ?? '';
 }
 
+export const MAX_RAID_BOSSES = 5;
+export const RAID_STAGE_HEAL = 20;
+
 export function getBossIndexForPhase(phase: string): number {
   const idx = RAID_BOSSES.findIndex((b) => b.phase === phase);
   return idx >= 0 ? idx : 0;
+}
+
+export function scaleBossForStage(boss: RaidBoss, stageIndex: number): RaidBoss {
+  const scaledHp = Math.round(95 + stageIndex * 35 + (boss.maxHp - 120) * 0.15);
+  const scaledDamage = 14 + stageIndex * 3;
+  return {
+    ...boss,
+    maxHp: Math.max(85, scaledHp),
+    attackDamage: scaledDamage,
+  };
+}
+
+export function buildRaidGauntlet(
+  startingPhase: string,
+  count = MAX_RAID_BOSSES
+): RaidBoss[] {
+  const startIdx = getBossIndexForPhase(startingPhase);
+  const total = Math.max(1, Math.min(count, RAID_BOSSES.length));
+  const gauntlet: RaidBoss[] = [];
+  for (let i = 0; i < total; i++) {
+    const rawBoss = RAID_BOSSES[(startIdx + i) % RAID_BOSSES.length];
+    gauntlet.push(scaleBossForStage(rawBoss, i));
+  }
+  return gauntlet;
 }
 
 export function getLearnedKeySet(maxLessonIndex: number): Set<string> {
@@ -637,12 +664,15 @@ export function getComboGrade(streak: number): ComboGrade {
 export function calculateBossChargeDurationMs(
   promptLength: number,
   averageBestWpm: number,
-  isOverclocked = false
+  isOverclocked = false,
+  stageIndex = 0
 ): number {
   const targetWpm = Math.max(14, Math.min(85, averageBestWpm));
   const expectedSec = Math.max(6, promptLength) / 5 / (targetWpm / 60);
-  const baseMs = expectedSec * 1750 * (isOverclocked ? 0.85 : 1);
-  const minMs = isOverclocked ? 6000 : 7000;
+  const stageMult = Math.max(0.58, 1 - stageIndex * 0.08);
+  const baseMs = expectedSec * 1750 * (isOverclocked ? 0.85 : 1) * stageMult;
+  const baseMin = isOverclocked ? 6000 : 7000;
+  const minMs = Math.max(4200, baseMin - stageIndex * 550);
   return Math.round(Math.min(22000, Math.max(minMs, baseMs)));
 }
 

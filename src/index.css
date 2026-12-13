@@ -3153,7 +3153,7 @@ button:active {
 }
 
 .raid-lesson-badge {
-  max-width: 190px;
+  max-width: 155px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3166,8 +3166,8 @@ button:active {
 }
 
 .raid-topbar .rain-hud-chip {
-  min-width: 60px;
-  padding: 5px 10px;
+  min-width: 54px;
+  padding: 5px 8px;
 }
 
 .raid-topbar .rain-topbar-actions {

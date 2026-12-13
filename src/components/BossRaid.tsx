@@ -18,11 +18,12 @@ import {
 import {
   BOSS_OVERCLOCK_HP_RATIO,
   BOSS_WINDUP_THRESHOLD,
-  RAID_BOSSES,
+  MAX_RAID_BOSSES,
+  RAID_STAGE_HEAL,
   buildLearnerProfile,
+  buildRaidGauntlet,
   calculateBossChargeDurationMs,
   calculateTurnDamage,
-  getBossIndexForPhase,
   getTopTroubleKeys,
   isWordCompletedAtCursor,
   pickRaidTurnPrompt,
@@ -79,7 +80,14 @@ export function BossRaid({
   onRaidFinish,
 }: BossRaidProps) {
   const targetLesson = LESSONS[targetLessonIndex] ?? LESSONS[0];
-  const boss = RAID_BOSSES[getBossIndexForPhase(targetLesson.phase)] ?? RAID_BOSSES[0];
+  const gauntlet = useMemo(
+    () => buildRaidGauntlet(targetLesson.phase, MAX_RAID_BOSSES),
+    [targetLesson.phase]
+  );
+
+  const [bossStage, setBossStage] = useState(0);
+  const [isStageTransition, setIsStageTransition] = useState(false);
+  const boss = gauntlet[bossStage] ?? gauntlet[0];
 
   const [rematchCount, setRematchCount] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
@@ -93,14 +101,14 @@ export function BossRaid({
 
   const [status, setStatus] = useState<RaidStatus>('fighting');
   const [playerHp, setPlayerHp] = useState(profile.playerMaxHp);
-  const [bossHp, setBossHp] = useState(boss.maxHp);
+  const [bossHp, setBossHp] = useState(gauntlet[0].maxHp);
   const [bossStunUntil, setBossStunUntil] = useState(0);
   const [overdrive, setOverdrive] = useState(0);
   const [bossCharge, setBossCharge] = useState(0);
   const [turnNumber, setTurnNumber] = useState(0);
   const [turnPrompt, setTurnPrompt] = useState<RaidTurnPrompt>(() =>
     pickRaidTurnPrompt({
-      boss,
+      boss: gauntlet[0],
       profile,
       turnNumber: 0,
       maxLearnedLessonIndex: targetLessonIndex,
@@ -111,7 +119,6 @@ export function BossRaid({
   const [turnMistakes, setTurnMistakes] = useState(0);
   const [correctChars, setCorrectChars] = useState(0);
   const [totalAttempts, setTotalAttempts] = useState(0);
-  const [mistakes, setMistakes] = useState(0);
   const [damageDealt, setDamageDealt] = useState(0);
   const [streak, setStreak] = useState(0);
   const [bestStreak, setBestStreak] = useState(0);
@@ -141,6 +148,7 @@ export function BossRaid({
   const fxTimerRef = useRef<number | null>(null);
   const overclockTimerRef = useRef<number | null>(null);
   const summaryTimerRef = useRef<number | null>(null);
+  const stageTimerRef = useRef<number | null>(null);
   const fxIdRef = useRef(0);
 
   const isOverclocked = bossHp > 0 && bossHp / boss.maxHp <= BOSS_OVERCLOCK_HP_RATIO;
@@ -148,6 +156,8 @@ export function BossRaid({
   // Refs synced for the 100ms battle ticker
   const battleRef = useRef({
     status,
+    bossStage,
+    isStageTransition,
     playerHp,
     bossCharge,
     bossStunUntil,
@@ -160,6 +170,8 @@ export function BossRaid({
   });
   battleRef.current = {
     status,
+    bossStage,
+    isStageTransition,
     playerHp,
     bossCharge,
     bossStunUntil,
@@ -187,6 +199,10 @@ export function BossRaid({
     if (summaryTimerRef.current !== null) {
       window.clearTimeout(summaryTimerRef.current);
       summaryTimerRef.current = null;
+    }
+    if (stageTimerRef.current !== null) {
+      window.clearTimeout(stageTimerRef.current);
+      stageTimerRef.current = null;
     }
   }, []);
 
@@ -262,15 +278,17 @@ export function BossRaid({
     totalPausedMsRef.current = 0;
     setIsPaused(false);
     setStatus('fighting');
+    setBossStage(0);
+    setIsStageTransition(false);
     setPlayerHp(profile.playerMaxHp);
-    setBossHp(boss.maxHp);
+    setBossHp(gauntlet[0].maxHp);
     setBossStunUntil(0);
     setOverdrive(0);
     setBossCharge(0);
     setTurnNumber(0);
     setTurnPrompt(
       pickRaidTurnPrompt({
-        boss,
+        boss: gauntlet[0],
         profile,
         turnNumber: 0,
         maxLearnedLessonIndex: targetLessonIndex,
@@ -281,7 +299,6 @@ export function BossRaid({
     setTurnMistakes(0);
     setCorrectChars(0);
     setTotalAttempts(0);
-    setMistakes(0);
     setDamageDealt(0);
     setStreak(0);
     setBestStreak(0);
@@ -294,10 +311,12 @@ export function BossRaid({
     setBossAnim('idle');
     setWordPunchTick(0);
     setBattleFx(null);
-    setBattleLog(`Testing ${targetLesson.title} — complete words to punch!`);
+    setBattleLog(
+      `Boss 1/${gauntlet.length}: ${gauntlet[0].name} — complete words to punch!`
+    );
     setReward(null);
     setShowSummaryModal(false);
-  }, [boss, clearVisualTimers, profile, rematchCount, targetLesson, targetLessonIndex]);
+  }, [clearVisualTimers, gauntlet, profile, rematchCount, targetLesson, targetLessonIndex]);
 
   useEffect(() => () => clearVisualTimers(), [clearVisualTimers]);
 
@@ -379,7 +398,7 @@ export function BossRaid({
 
     const id = window.setInterval(() => {
       const snap = battleRef.current;
-      if (snap.status !== 'fighting' || snap.startTime === null) return;
+      if (snap.status !== 'fighting' || snap.startTime === null || snap.isStageTransition) return;
       const currentTime = Date.now();
       setNow(currentTime);
 
@@ -390,7 +409,8 @@ export function BossRaid({
       const durationMs = calculateBossChargeDurationMs(
         snap.turnPrompt.text.length,
         profile.averageBestWpm,
-        snap.isOverclocked
+        snap.isOverclocked,
+        snap.bossStage
       );
       const step = 100 / (durationMs / 100);
       const nextCharge = snap.bossCharge + step;
@@ -460,7 +480,7 @@ export function BossRaid({
         return;
       }
 
-      if (isPaused) return;
+      if (isPaused || isStageTransition) return;
       if (e.key.length !== 1) return;
 
       const currentNow = Date.now();
@@ -578,7 +598,50 @@ export function BossRaid({
 
           if (nextBossHp <= 0) {
             playSfx('ko-victory');
-            finishBattle(true, nextCorrect, nextAttempts, nextBestStreak, effectiveStart);
+            if (bossStage < gauntlet.length - 1) {
+              const nextStage = bossStage + 1;
+              const nextBoss = gauntlet[nextStage];
+              setIsStageTransition(true);
+              setBossCharge(0);
+              setBossStunUntil(0);
+              setBattleLog(
+                `${boss.name} defeated! Next challenger: ${nextBoss.name} (${nextStage + 1}/${gauntlet.length})...`
+              );
+              if (stageTimerRef.current !== null) {
+                window.clearTimeout(stageTimerRef.current);
+              }
+              stageTimerRef.current = window.setTimeout(() => {
+                if (finishedRef.current) return;
+                overclockTriggeredRef.current = false;
+                windupAlertedRef.current = false;
+                const nextTurn = turnNumber + 1;
+                const nextPrompt = pickRaidTurnPrompt({
+                  boss: nextBoss,
+                  profile,
+                  turnNumber: nextTurn,
+                  previousText: turnPrompt.text,
+                  maxLearnedLessonIndex: targetLessonIndex,
+                  targetLesson,
+                });
+                setBossStage(nextStage);
+                setBossHp(nextBoss.maxHp);
+                setBossCharge(0);
+                setBossStunUntil(0);
+                setPlayerHp((hp) => Math.min(profile.playerMaxHp, hp + RAID_STAGE_HEAL));
+                setTurnNumber(nextTurn);
+                setTurnPrompt(nextPrompt);
+                setCursor(0);
+                setTurnMistakes(0);
+                setIsStageTransition(false);
+                playSfx('fight-bell');
+                triggerBattleFx('fight-start', `BOSS ${nextStage + 1}/${gauntlet.length}!`);
+                setBattleLog(
+                  `Boss ${nextStage + 1}/${gauntlet.length}: ${nextBoss.name} (+${RAID_STAGE_HEAL} HP)!`
+                );
+              }, 1200);
+            } else {
+              finishBattle(true, nextCorrect, nextAttempts, nextBestStreak, effectiveStart);
+            }
           } else {
             if (
               nextBossHp / boss.maxHp <= BOSS_OVERCLOCK_HP_RATIO &&
@@ -612,7 +675,6 @@ export function BossRaid({
           }
         }
       } else {
-        setMistakes((prev) => prev + 1);
         setTurnMistakes((prev) => prev + 1);
         setStreak(0);
         setOverdrive((prev) => Math.max(0, prev - 15));
@@ -659,15 +721,18 @@ export function BossRaid({
     boss,
     bossCharge,
     bossHp,
+    bossStage,
     bossStunUntil,
     correctChars,
     cursor,
     executeBossCounterattack,
     finishBattle,
+    gauntlet,
     guide,
     showSummaryModal,
     handleRematch,
     isPaused,
+    isStageTransition,
     onReturnToLesson,
     overdrive,
     play,
@@ -707,7 +772,7 @@ export function BossRaid({
     status === 'fighting' && !isBossStunned && bossCharge >= BOSS_WINDUP_THRESHOLD;
 
   const effectiveBossState: BossVisualState =
-    status === 'victory'
+    status === 'victory' || isStageTransition
       ? 'defeated'
       : status === 'defeat'
         ? 'victory'
@@ -768,6 +833,12 @@ export function BossRaid({
         </div>
 
         <div className="rain-hud-stats">
+          <div className="rain-hud-chip">
+            <span className="rain-hud-label">Boss</span>
+            <strong className="rain-hud-value">
+              {bossStage + 1}/{gauntlet.length}
+            </strong>
+          </div>
           <div className="rain-hud-chip">
             <span className="rain-hud-label">WPM</span>
             <strong className="rain-hud-value">{wpm}</strong>
@@ -847,6 +918,9 @@ export function BossRaid({
           shakeTick={shakeTick}
           turnBannerText={turnBannerText}
           turnBannerTone={turnBannerTone}
+          bossStage={bossStage}
+          totalBosses={gauntlet.length}
+          isStageTransition={isStageTransition}
         />
 
         {status === 'fighting' && isPaused && (
@@ -917,7 +991,7 @@ export function BossRaid({
 
               <h2>
                 {status === 'victory'
-                  ? `${boss.name} Defeated!`
+                  ? `All ${gauntlet.length} Bosses Defeated!`
                   : `${boss.name} Held the Line`}
               </h2>
 
@@ -945,12 +1019,14 @@ export function BossRaid({
                   <strong>{bestStreak}</strong>
                 </div>
                 <div className="rain-summary-stat">
-                  <span>Damage</span>
-                  <strong>{damageDealt}</strong>
+                  <span>Bosses</span>
+                  <strong>
+                    {status === 'victory' ? gauntlet.length : bossStage}/{gauntlet.length}
+                  </strong>
                 </div>
                 <div className="rain-summary-stat">
-                  <span>Errors</span>
-                  <strong>{mistakes}</strong>
+                  <span>Damage</span>
+                  <strong>{damageDealt}</strong>
                 </div>
                 <div className="rain-summary-stat">
                   <span>XP Earned</span>

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { LESSONS } from '../data/lessons';
 import {
+  MAX_RAID_BOSSES,
   RAID_BOSSES,
   buildLearnerProfile,
+  buildRaidGauntlet,
   calculateBossChargeDurationMs,
   calculateTurnDamage,
   extractShortChunksFromLesson,
@@ -261,5 +263,23 @@ describe('raid utilities', () => {
     // out of bounds
     expect(isWordCompletedAtCursor(phrase, -1)).toBe(false);
     expect(isWordCompletedAtCursor(phrase, 11)).toBe(false);
+  });
+
+  it('builds a 5-boss gauntlet with distinct bosses and increasing difficulty', () => {
+    const gauntlet = buildRaidGauntlet('Home Row');
+    expect(gauntlet).toHaveLength(MAX_RAID_BOSSES);
+    expect(MAX_RAID_BOSSES).toBe(5);
+
+    const uniqueIds = new Set(gauntlet.map((b) => b.id));
+    expect(uniqueIds.size).toBe(5);
+
+    for (let i = 1; i < gauntlet.length; i++) {
+      expect(gauntlet[i].maxHp).toBeGreaterThan(gauntlet[i - 1].maxHp);
+      expect(gauntlet[i].attackDamage).toBeGreaterThan(gauntlet[i - 1].attackDamage);
+    }
+
+    const stage0Charge = calculateBossChargeDurationMs(24, 30, false, 0);
+    const stage4Charge = calculateBossChargeDurationMs(24, 30, false, 4);
+    expect(stage4Charge).toBeLessThan(stage0Charge);
   });
 });

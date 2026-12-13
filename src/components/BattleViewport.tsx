@@ -46,6 +46,9 @@ interface BattleViewportProps {
   shakeTick: number;
   turnBannerText: string;
   turnBannerTone: 'normal' | 'shield' | 'parry' | 'overdrive';
+  bossStage?: number;
+  totalBosses?: number;
+  isStageTransition?: boolean;
 }
 
 type TapMove = 'idle' | 'jab' | 'cross' | 'kick' | 'roundhouse';
@@ -145,6 +148,9 @@ export function BattleViewport({
   shakeTick,
   turnBannerText,
   turnBannerTone,
+  bossStage = 0,
+  totalBosses = 1,
+  isStageTransition = false,
 }: BattleViewportProps) {
   const [tapMove, setTapMove] = useState<TapMove>('idle');
   const [bossChipped, setBossChipped] = useState(false);
@@ -250,7 +256,7 @@ export function BattleViewport({
             : battleFx?.type === 'overclock'
               ? { key: `ann-${battleFx.id}`, text: 'BOSS OVERCLOCK!!', tone: 'danger' }
               : battleFx?.type === 'fight-start'
-                ? { key: `ann-${battleFx.id}`, text: 'FIGHT!!', tone: 'start' }
+                ? { key: `ann-${battleFx.id}`, text: battleFx.text ?? 'FIGHT!!', tone: 'start' }
                 : null;
 
   const showP1Afterimage =
@@ -435,7 +441,10 @@ export function BattleViewport({
                   </span>
                 )}
               </div>
-              <strong>{boss.name}</strong>
+              <strong>
+                {totalBosses > 1 ? `Boss ${bossStage + 1}/${totalBosses} · ` : ''}
+                {boss.name}
+              </strong>
             </div>
             <div
               className="sf-hp-track is-p2"
@@ -520,7 +529,7 @@ export function BattleViewport({
           </div>
 
           {/* In-Arena Word Callout Next to KeyBot */}
-          {status === 'fighting' && (
+          {status === 'fighting' && !isStageTransition && (
             <div
               className={`viewport-prompt-callout tone-${turnBannerTone} ${
                 isMistypeFx ? 'is-mistype' : ''
