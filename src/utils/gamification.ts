@@ -10,6 +10,8 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'hot-streak', title: 'Hot Streak', description: 'Reach a 25+ character streak' },
   { id: 'speed-demon', title: 'Speed Demon', description: 'Reach 45+ WPM' },
   { id: 'marathoner', title: 'Marathoner', description: 'Complete a Long-Form passage' },
+  { id: 'boss-slayer', title: 'Boss Slayer', description: 'Defeat your first Raid Boss' },
+  { id: 'shield-breaker', title: 'Shield Breaker', description: 'Defeat a Raid Boss with 95%+ accuracy' },
 ];
 
 const RANKS = [
@@ -49,11 +51,19 @@ export function calculateEarnedXp(params: {
   accuracy: number;
   stars: 1 | 2 | 3;
   isLongform: boolean;
+  isRaid?: boolean;
+  raidVictory?: boolean;
 }): number {
   const base = Math.max(10, Math.round(params.correctChars / 5));
   const accuracyBonus = params.accuracy >= 95 ? 15 : params.accuracy >= 88 ? 8 : 0;
   const starBonus = params.stars * 10;
-  const modeBonus = params.isLongform ? 15 : 0;
+  const modeBonus = params.isRaid
+    ? params.raidVictory
+      ? 20
+      : 5
+    : params.isLongform
+      ? 15
+      : 0;
   return base + accuracyBonus + starBonus + modeBonus;
 }
 
@@ -63,6 +73,7 @@ export function getNewlyUnlockedAchievements(params: {
   bestStreak: number;
   wpm: number;
   isLongform: boolean;
+  raidVictory?: boolean;
 }): AchievementDef[] {
   const owned = new Set(params.existingIds);
   const checks: { id: string; met: boolean }[] = [
@@ -71,6 +82,8 @@ export function getNewlyUnlockedAchievements(params: {
     { id: 'hot-streak', met: params.bestStreak >= 25 },
     { id: 'speed-demon', met: params.wpm >= 45 },
     { id: 'marathoner', met: params.isLongform },
+    { id: 'boss-slayer', met: params.raidVictory === true },
+    { id: 'shield-breaker', met: params.raidVictory === true && params.accuracy >= 95 },
   ];
 
   const unlocked: AchievementDef[] = [];

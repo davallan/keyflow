@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFoley, type ThemeName } from '@foleyjs/react';
 import { Keyboard } from './components/Keyboard';
 import { Mascot, type MascotPose } from './components/Mascot';
+import {
+  BossRaid,
+  type RaidFinishPayload,
+  type RaidFinishReward,
+} from './components/BossRaid';
+import { WordRain } from './components/WordRain';
+import { TYPING_GAMES, type GameId } from './data/games';
 import { LESSONS, type Lesson } from './data/lessons';
 import { PASSAGES } from './data/passages';
 import {
@@ -18,15 +25,20 @@ import {
   getNewlyUnlockedAchievements,
   type AchievementDef,
 } from './utils/gamification';
+import {
+  buildLearnerProfile,
+  type ProgressMap,
+} from './utils/raid';
 
-interface LessonProgress {
-  bestWpm: number;
-  stars: 1 | 2 | 3;
-}
-
-type ProgressMap = Record<string, LessonProgress>;
 type VisualTheme = 'midnight' | 'paper' | 'forest' | 'sunset';
 type PracticeMode = 'lessons' | 'longform';
+type AppRoute = '/' | '/word-rain' | '/boss-raid';
+
+function getRouteFromLocation(): AppRoute {
+  if (window.location.pathname === '/word-rain') return '/word-rain';
+  if (window.location.pathname === '/boss-raid') return '/boss-raid';
+  return '/';
+}
 
 const DEFAULT_CUSTOM_TEXT =
   'Paste or write any paragraph here to practice typing your own notes, articles, or prose at your own pace.';
@@ -118,6 +130,15 @@ export default function App() {
   } | null>(null);
   const [progress, setProgress] = useState<ProgressMap>(loadProgress);
   const [gamification, setGamification] = useState<GamificationState>(loadGamification);
+  const [route, setRoute] = useState<AppRoute>(getRouteFromLocation);
+  const [wordRainLessonIndex, setWordRainLessonIndex] = useState(0);
+  const [raidTargetLessonIndex, setRaidTargetLessonIndex] = useState<number>(() =>
+    Math.max(
+      0,
+      buildLearnerProfile(loadProgress(), loadGamification().xp)
+        .highestCompletedLessonIndex
+    )
+  );
   const [sessionReward, setSessionReward] = useState<{
     xp: number;
     leveledUp: boolean;
@@ -142,6 +163,35 @@ export default function App() {
       // ignore storage errors
     }
   }, [visualTheme]);
+
+  const navigate = useCallback((nextRoute: AppRoute) => {
+    if (window.location.pathname !== nextRoute) {
+      window.history.pushState(null, '', nextRoute);
+    }
+    setRoute(nextRoute);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setRoute(getRouteFromLocation());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const handleWordRainXp = useCallback((xpEarned: number) => {
+    if (xpEarned <= 0) return;
+    setGamification((prev) => {
+      const next: GamificationState = {
+        ...prev,
+        xp: prev.xp + xpEarned,
+      };
+      try {
+        localStorage.setItem(GAMIFICATION_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const feedbackTimerRef = useRef<number | null>(null);
 
@@ -206,14 +256,89 @@ export default function App() {
     [resetSession]
   );
 
-  const switchMode = useCallback(
-    (nextMode: PracticeMode) => {
-      if (nextMode === mode) return;
-      setMode(nextMode);
-      setIsEditingCustom(false);
-      resetSession();
+  const launchGameForLesson = useCallback(
+    (gameId: GameId, targetIdx: number) => {
+      if (gameId === 'boss-raid') {
+        setRaidTargetLessonIndex(targetIdx);
+        navigate('/boss-raid');
+      } else if (gameId === 'word-rain') {
+        setWordRainLessonIndex(targetIdx);
+        navigate('/word-rain');
+      }
     },
-    [mode, resetSession]
+    [navigate]
+  );
+
+  const handleRaidFinish = useCallback(
+    (result: RaidFinishPayload): RaidFinishReward => {
+      let isNewBest = false;
+      if (result.victory) {
+        const existing = progress[result.boss.storageId];
+        if (result.wpm > (existing?.bestWpm ?? 0)) {
+          isNewBest = true;
+        }
+        setProgress((prev) => {
+          const prevRec = prev[result.boss.storageId];
+          const updated: ProgressMap = {
+            ...prev,
+            [result.boss.storageId]: {
+              bestWpm: Math.max(prevRec?.bestWpm ?? 0, result.wpm),
+              stars: Math.max(prevRec?.stars ?? 0, result.stars) as 1 | 2 | 3,
+            },
+          };
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+          } catch {
+            // ignore storage errors
+          }
+          return updated;
+        });
+      }
+
+      const earnedXp = calculateEarnedXp({
+        correctChars: result.correctChars,
+        accuracy: result.accuracy,
+        stars: result.stars,
+        isLongform: false,
+        isRaid: true,
+        raidVictory: result.victory,
+      });
+
+      const prevLevel = getLevelInfo(gamification.xp).level;
+      const nextXp = gamification.xp + earnedXp;
+      const nextLevel = getLevelInfo(nextXp).level;
+      const newBadges = getNewlyUnlockedAchievements({
+        existingIds: gamification.achievements,
+        accuracy: result.accuracy,
+        bestStreak: result.bestStreak,
+        wpm: result.wpm,
+        isLongform: false,
+        raidVictory: result.victory,
+      });
+
+      setGamification((prev) => {
+        const updated: GamificationState = {
+          xp: prev.xp + earnedXp,
+          achievements: Array.from(
+            new Set([...prev.achievements, ...newBadges.map((b) => b.id)])
+          ),
+        };
+        try {
+          localStorage.setItem(GAMIFICATION_STORAGE_KEY, JSON.stringify(updated));
+        } catch {
+          // ignore storage errors
+        }
+        return updated;
+      });
+
+      return {
+        xp: earnedXp,
+        leveledUp: nextLevel > prevLevel,
+        newBadges,
+        isNewBest,
+      };
+    },
+    [gamification.achievements, gamification.xp, progress]
   );
 
   // Live WPM ticker while typing
@@ -293,6 +418,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (route !== '/') return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (focusMode) {
@@ -462,6 +588,7 @@ export default function App() {
     play,
     prompt,
     promptIndex,
+    route,
     selectLesson,
     selectPassage,
     startTime,
@@ -471,6 +598,10 @@ export default function App() {
 
   const starsEarned = calculateStars(wpm, accuracy);
   const levelInfo = useMemo(() => getLevelInfo(gamification.xp), [gamification.xp]);
+  const learnerProfile = useMemo(
+    () => buildLearnerProfile(progress, gamification.xp),
+    [progress, gamification.xp]
+  );
 
   const buddyState = useMemo((): { pose: MascotPose; message: string } => {
     if (isLessonComplete) {
@@ -519,6 +650,51 @@ export default function App() {
     }
     return groups;
   }, []);
+
+  const switchMode = useCallback(
+    (nextMode: PracticeMode) => {
+      if (nextMode === mode) return;
+      setMode(nextMode);
+      setIsEditingCustom(false);
+      resetSession();
+    },
+    [mode, resetSession]
+  );
+
+  if (route === '/word-rain') {
+    return (
+      <WordRain
+        initialLessonIndex={wordRainLessonIndex}
+        maxLessonIndex={Math.max(
+          wordRainLessonIndex,
+          learnerProfile.highestCompletedLessonIndex
+        )}
+        soundEnabled={soundEnabled}
+        onExit={() => navigate('/')}
+        playSound={(name, opts) => play(name, opts)}
+        onRunComplete={handleWordRainXp}
+      />
+    );
+  }
+
+  if (route === '/boss-raid') {
+    return (
+      <BossRaid
+        targetLessonIndex={raidTargetLessonIndex}
+        progress={progress}
+        xp={gamification.xp}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => setSoundEnabled((v) => !v)}
+        play={play}
+        onExit={() => navigate('/')}
+        onReturnToLesson={(idx) => {
+          selectLesson(idx);
+          navigate('/');
+        }}
+        onRaidFinish={handleRaidFinish}
+      />
+    );
+  }
 
   return (
     <div className={`workspace ${focusMode ? 'is-focus-mode' : ''} ${!sidebarOpen ? 'sidebar-collapsed' : ''}`}>
@@ -611,7 +787,9 @@ export default function App() {
           </div>
 
           <div className="sidebar-section">
-            <span className="sidebar-label">{mode === 'lessons' ? 'Lesson' : 'Passage'}</span>
+            <span className="sidebar-label">
+              {mode === 'lessons' ? 'Lesson' : 'Passage'}
+            </span>
             <div className="picker-group picker-group-full">
               <button
                 type="button"
@@ -1087,6 +1265,35 @@ export default function App() {
                 </div>
               </div>
 
+              {mode === 'lessons' && (
+                <div className="lesson-game-challenge">
+                  <div className="lesson-game-header">
+                    <strong>Test This Lesson with a Game</strong>
+                    <span>
+                      Practice &ldquo;{lesson.title}&rdquo; using only the keys you&apos;ve learned so far
+                    </span>
+                  </div>
+                  <div className="game-picker-grid">
+                    {TYPING_GAMES.map((game) => (
+                      <button
+                        key={game.id}
+                        type="button"
+                        data-foley-press
+                        className="game-choice-card"
+                        onClick={() => launchGameForLesson(game.id, lessonIndex)}
+                      >
+                        <div className="game-choice-top">
+                          <strong>{game.name}</strong>
+                          <span className="game-choice-badge">{game.badge}</span>
+                        </div>
+                        <p className="game-choice-tagline">{game.tagline}</p>
+                        <span className="game-choice-cta">Play →</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="summary-actions">
                 <button
                   type="button"
@@ -1144,7 +1351,9 @@ export default function App() {
           )}
         </section>
 
-          {!focusMode && showKeyboard && <Keyboard guide={guide} pressedFeedback={pressedFeedback} />}
+          {!focusMode && showKeyboard && (
+            <Keyboard guide={guide} pressedFeedback={pressedFeedback} />
+          )}
         </main>
       </div>
 
